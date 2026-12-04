@@ -245,12 +245,49 @@
   /* ---------- carrier ---------- */
   .carrier{
     margin-top: 18px;
-    display: flex; align-items: center; justify-content: space-between;
-    flex-wrap: wrap; gap: 20px;
     padding: 20px 22px;
+  }
+  .carrier-head{
+    display: flex; flex-wrap: wrap; gap: 16px;
+    align-items: flex-start; justify-content: space-between;
   }
   .carrier h2{ margin: 0 0 6px; font-size: 1.05rem; letter-spacing: -.01em; }
   .carrier p{ margin: 0; max-width: 58ch; color: var(--muted); font-size: .86rem; line-height: 1.55; }
+  .seg{
+    display: flex; gap: 4px; padding: 5px;
+    border-radius: 12px;
+    background: rgba(4,2,10,.45);
+    border: 1px solid rgba(255,255,255,.08);
+  }
+  .seg-btn{
+    appearance: none; border: 0; cursor: pointer;
+    padding: 8px 16px; border-radius: 9px;
+    font: inherit; font-size: .82rem; font-weight: 650;
+    color: var(--muted); background: transparent;
+    transition: color .18s ease, background .18s ease;
+  }
+  .seg-btn:hover{ color: var(--ink); background: rgba(255,255,255,.05); }
+  .seg-btn.is-active{
+    color: #16081f;
+    background: linear-gradient(135deg, #ffd7f8, #a9f4ff);
+  }
+  .carrier-slot{ margin-top: 16px; }
+  .carrier-slot[hidden]{ display: none; }
+  .carrier-text{
+    width: 100%;
+    padding: 13px 15px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,.12);
+    background: rgba(0,0,0,.28);
+    color: var(--ink); font: inherit; font-size: 1rem; outline: 0;
+    transition: border-color .18s ease;
+  }
+  .carrier-text:focus{ border-color: rgba(190,240,255,.5); }
+  .carrier .carrier-hint{
+    margin: 10px 0 0;
+    color: rgba(196,188,226,.55);
+    font-size: .8rem; line-height: 1.5;
+  }
   .carrier-chip{
     width: 76px; height: 76px; flex: none;
     display: grid; place-items: center;
@@ -410,7 +447,7 @@
     <header class="head">
       <div class="mark" aria-hidden="true">🍒</div>
       <h1>Glyph</h1>
-      <p class="tag">Hide a whole message inside a single emoji — invisible text does the work, and anyone with Glyph can read it back.</p>
+      <p class="tag">Hide a whole message inside a single emoji — or inside an ordinary letter. Invisible text does the work, and anyone with Glyph can read it back.</p>
     </header>
 
     <section class="card" aria-label="Encoder">
@@ -446,14 +483,28 @@
     </section>
 
     <section class="card carrier" aria-labelledby="carrierTitle">
-      <div>
-        <h2 id="carrierTitle">Carrier emoji</h2>
-        <p>Your message hides inside this one emoji. Click it to choose a different carrier.</p>
+      <div class="carrier-head">
+        <div>
+          <h2 id="carrierTitle">Carrier</h2>
+          <p id="carrierDesc">Your message hides inside this one emoji. Click it to pick another.</p>
+        </div>
+        <div class="seg" role="tablist" aria-label="Carrier type">
+          <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-kind="emoji">Emoji</button>
+          <button class="seg-btn" type="button" role="tab" aria-selected="false" data-kind="text">Letter</button>
+        </div>
       </div>
-      <button class="carrier-chip" id="carrierChip" type="button" aria-label="Choose the carrier emoji">🍎</button>
+
+      <div class="carrier-slot" id="carrierEmojiSlot">
+        <button class="carrier-chip" id="carrierChip" type="button" aria-label="Choose the carrier emoji">🍎</button>
+      </div>
+
+      <div class="carrier-slot" id="carrierTextSlot" hidden>
+        <input id="carrierText" class="carrier-text" type="text" maxlength="120" value="a" placeholder="a letter, a word, a whole sentence" autocomplete="off" spellcheck="false" aria-label="Visible text to hide the message inside">
+        <p class="carrier-hint">The hidden message is woven into this text as invisible characters — it still reads normally.</p>
+      </div>
     </section>
 
-    <footer>One emoji. One hidden message.</footer>
+    <footer>One emoji or one letter. One hidden message.</footer>
   </main>
 
   <dialog id="picker" class="picker" aria-labelledby="pickerTitle">
@@ -546,10 +597,12 @@
     ]
   };
 
-  const CARRIER_STORE = "glyph.carrier.v1";
+  const CARRIER_STORE = "glyph.carrier.v2";
+  const LEGACY_CARRIER_STORE = "glyph.carrier.v1";
   const HIDDEN_ZERO = "\u200B"; // zero-width space
   const HIDDEN_ONE = "\u200C";  // zero-width non-joiner
   const DEFAULT_CARRIER = "🍎";
+  const DEFAULT_COVER = "a";
 
   const $ = (id) => document.getElementById(id);
   const input = $("input");
@@ -564,6 +617,11 @@
   const note = $("note");
   const tabs = Array.from(document.querySelectorAll(".tab"));
   const carrierChip = $("carrierChip");
+  const carrierText = $("carrierText");
+  const carrierEmojiSlot = $("carrierEmojiSlot");
+  const carrierTextSlot = $("carrierTextSlot");
+  const carrierDesc = $("carrierDesc");
+  const carrierTabs = Array.from(document.querySelectorAll(".seg-btn"));
   const dialog = $("picker");
   const pickerTarget = $("pickerTarget");
   const pickerClose = $("pickerClose");
@@ -579,7 +637,9 @@
   const labelFor = (n) => fmt.format(n) + (n === 1 ? " character" : " characters");
 
   let mode = "encode";
+  let carrierKind = "emoji";
   let carrier = DEFAULT_CARRIER;
+  let cover = DEFAULT_COVER;
   let pickerCategory = "All";
   let copyTimer = null;
 
@@ -599,19 +659,32 @@
   /* ---------------- carrier ---------------- */
 
   function loadCarrier() {
+    let emoji = DEFAULT_CARRIER;
     try {
-      const saved = localStorage.getItem(CARRIER_STORE);
-      if (saved) {
-        const value = saved.trim();
-        if (isEmoji(value)) return value;
+      const raw = localStorage.getItem(CARRIER_STORE);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved && typeof saved === "object") {
+          if (typeof saved.emoji === "string" && isEmoji(saved.emoji)) emoji = saved.emoji;
+          if (typeof saved.cover === "string") cover = saved.cover.slice(0, 120);
+          if (saved.kind === "text" || saved.kind === "emoji") carrierKind = saved.kind;
+          return emoji;
+        }
       }
     } catch {}
-    return DEFAULT_CARRIER;
+    try {
+      const legacy = localStorage.getItem(LEGACY_CARRIER_STORE);
+      if (legacy && isEmoji(legacy.trim())) emoji = legacy.trim();
+    } catch {}
+    return emoji;
   }
 
   function saveCarrier() {
     try {
-      localStorage.setItem(CARRIER_STORE, carrier);
+      localStorage.setItem(
+        CARRIER_STORE,
+        JSON.stringify({ kind: carrierKind, emoji: carrier, cover })
+      );
     } catch {}
   }
 
@@ -621,6 +694,40 @@
       "aria-label",
       "Carrier emoji: " + carrier + " — click to change"
     );
+    carrierText.value = cover;
+  }
+
+  function applyCarrierKind() {
+    const isEmoji = carrierKind === "emoji";
+    carrierTabs.forEach((tab) => {
+      const on = tab.dataset.kind === carrierKind;
+      tab.classList.toggle("is-active", on);
+      tab.setAttribute("aria-selected", String(on));
+    });
+    carrierEmojiSlot.hidden = !isEmoji;
+    carrierTextSlot.hidden = isEmoji;
+    carrierDesc.textContent = isEmoji
+      ? "Your message hides inside this one emoji. Click it to pick another."
+      : "Type a letter, a word or a sentence — the hidden message lives inside it.";
+    applyMode();
+  }
+
+  const graphemeSegmenter =
+    typeof Intl !== "undefined" && Intl.Segmenter
+      ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+      : null;
+
+  function firstGrapheme(text) {
+    if (graphemeSegmenter) {
+      for (const part of graphemeSegmenter.segment(text)) return part.segment;
+    }
+    return Array.from(text)[0] || "";
+  }
+
+  function embedHidden(visible, hidden) {
+    if (!visible) return hidden;
+    const head = firstGrapheme(visible);
+    return head + hidden + visible.slice(head.length);
   }
 
   /* ---------------- invisible text ---------------- */
@@ -668,11 +775,18 @@
 
     if (mode === "encode") {
       const hidden = raw ? writeHidden(raw) : "";
-      output.textContent = raw ? carrier + hidden : "";
+      const visible = carrierKind === "emoji" ? carrier : cover || DEFAULT_COVER;
+      output.textContent = raw ? embedHidden(visible, hidden) : "";
       output.classList.remove("is-text");
-      output.dataset.empty = "Your single emoji appears here";
+      output.dataset.empty =
+        carrierKind === "emoji"
+          ? "Your single emoji appears here"
+          : "Your carrier text appears here — the message is inside it";
       outcount.textContent = raw
-        ? "1 emoji · " + fmt.format(hidden.length) + " invisible characters"
+        ? (carrierKind === "emoji" ? "1 emoji" : "1 letter") +
+          " · " +
+          fmt.format(hidden.length) +
+          " invisible characters"
         : "nothing hidden yet";
       copyBtn.disabled = !raw;
     } else {
@@ -700,14 +814,16 @@
       tab.classList.toggle("is-active", on);
       tab.setAttribute("aria-selected", String(on));
     });
-    inLabel.textContent = encoding ? "Your text" : "Encoded emoji";
+    inLabel.textContent = encoding ? "Your text" : "Encoded text";
     outLabel.textContent = encoding ? "Carrier + hidden text" : "Hidden text";
     input.placeholder = encoding
-      ? "Type anything — it all fits inside one emoji…"
-      : "Paste an emoji encoded with Glyph…";
+      ? "Type anything — it hides inside one carrier…"
+      : "Paste an emoji or letter encoded with Glyph…";
     note.textContent = encoding
-      ? "One emoji, one whole message. Copy it — the invisible characters travel with it."
-      : "Every Glyph emoji carries its text in invisible characters. Some apps strip them, so paste straight from your clipboard.";
+      ? carrierKind === "emoji"
+        ? "One emoji, one whole message. Copy it — the invisible characters travel with it."
+        : "It still reads like normal text. The invisible characters tucked inside carry the whole message."
+      : "Every Glyph carrier hides its text in invisible characters. Some apps strip them, so paste straight from your clipboard.";
   }
 
   function setMode(next) {
@@ -859,6 +975,23 @@
     input.setSelectionRange(input.value.length, input.value.length);
   });
 
+  carrierTabs.forEach((tab) => {
+    tab.addEventListener("click", () => {
+      if (tab.dataset.kind === carrierKind) return;
+      carrierKind = tab.dataset.kind;
+      saveCarrier();
+      applyCarrierKind();
+      render();
+      if (carrierKind === "text") carrierText.focus();
+    });
+  });
+
+  carrierText.addEventListener("input", () => {
+    cover = carrierText.value;
+    saveCarrier();
+    render();
+  });
+
   carrierChip.addEventListener("click", openPicker);
   pickerClose.addEventListener("click", () => dialog.close());
 
@@ -883,7 +1016,7 @@
 
   carrier = loadCarrier();
   paintCarrier();
-  applyMode();
+  applyCarrierKind();
   input.value = "the cherry is a lie";
   render();
 })();
