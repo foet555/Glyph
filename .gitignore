@@ -1,0 +1,7 @@
+# Freebuff Desktop's local project metadata — never commit or publish it.
+.freebuff/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
